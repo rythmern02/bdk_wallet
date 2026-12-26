@@ -21,7 +21,7 @@ use alloc::{
 };
 #[cfg(all(bdk_wallet_unstable, feature = "bdk-tx"))]
 use bdk_tx::bdk_coin_select;
-use bitcoin::{Amount, BlockHash, Network, OutPoint, Sequence, Txid, absolute, psbt};
+use bitcoin::{Amount, BlockHash, Network, OutPoint, ScriptBuf, Sequence, Txid, absolute, psbt};
 use core::fmt;
 
 /// The error type when loading a [`Wallet`] from a [`ChangeSet`].
@@ -88,6 +88,17 @@ pub enum LoadMismatch {
         /// The expected descriptor.
         expected: Option<Box<ExtendedDescriptor>>,
     },
+    /// Cached script pubkey does not match the checked descriptor.
+    SpkCache {
+        /// Keychain identifying the descriptor.
+        keychain: KeychainKind,
+        /// Derivation index of the mismatched script pubkey.
+        index: u32,
+        /// The cached script pubkey that was loaded.
+        loaded: ScriptBuf,
+        /// The script pubkey derived from the expected descriptor.
+        expected: ScriptBuf,
+    },
 }
 
 impl fmt::Display for LoadMismatch {
@@ -117,6 +128,17 @@ impl fmt::Display for LoadMismatch {
                     expected
                         .as_ref()
                         .map_or("None".to_string(), |d| d.to_string())
+                )
+            }
+            LoadMismatch::SpkCache {
+                keychain,
+                index,
+                loaded,
+                expected,
+            } => {
+                write!(
+                    f,
+                    "SPK cache mismatch for {keychain} keychain at index {index}: loaded {loaded}, expected {expected}"
                 )
             }
         }

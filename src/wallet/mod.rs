@@ -474,6 +474,7 @@ impl Wallet {
             .ok_or(LoadError::MissingDescriptor(KeychainKind::External))?;
         check_wallet_descriptor(&descriptor).map_err(LoadError::Descriptor)?;
 
+        let mut check_external_spk_cache = false;
         if let Some(expected) = params.check_descriptor {
             if let Some(make_desc) = expected {
                 let exp_desc = make_desc(&secp, network_kind).map_err(LoadError::Descriptor)?;
@@ -484,6 +485,7 @@ impl Wallet {
                         expected: Some(Box::new(exp_desc)),
                     }));
                 }
+                check_external_spk_cache = true;
             } else {
                 return Err(LoadError::Mismatch(LoadMismatch::Descriptor {
                     keychain: KeychainKind::External,
@@ -494,6 +496,7 @@ impl Wallet {
         }
 
         let mut change_descriptor = None;
+        let mut check_internal_spk_cache = false;
 
         match (changeset.change_descriptor, params.check_change_descriptor) {
             (None, None) => {}
@@ -534,8 +537,28 @@ impl Wallet {
                         }));
                     }
                     change_descriptor = Some(desc);
+                    check_internal_spk_cache = true;
                 }
             },
+        }
+
+        if params.use_spk_cache {
+            if check_external_spk_cache {
+                validate_spk_cache(
+                    &changeset.indexer.spk_cache,
+                    KeychainKind::External,
+                    &descriptor,
+                )?;
+            }
+            if check_internal_spk_cache {
+                if let Some(ref change_desc) = change_descriptor {
+                    validate_spk_cache(
+                        &changeset.indexer.spk_cache,
+                        KeychainKind::Internal,
+                        change_desc,
+                    )?;
+                }
+            }
         }
 
         // Apply locked outpoints
@@ -3819,6 +3842,31 @@ fn new_local_utxo(
         keychain,
         derivation_index,
     }
+}
+
+fn validate_spk_cache(
+    spk_cache: &BTreeMap<chain::DescriptorId, BTreeMap<u32, ScriptBuf>>,
+    keychain: KeychainKind,
+    descriptor: &ExtendedDescriptor,
+) -> Result<(), LoadError> {
+    let Some(cached_spks) = spk_cache.get(&descriptor.descriptor_id()) else {
+        return Ok(());
+    };
+    for (&index, loaded) in cached_spks {
+        let expected = descriptor
+            .at_derivation_index(index)
+            .map_err(|_| LoadError::Descriptor(DescriptorError::HardenedDerivationXpub))?
+            .script_pubkey();
+        if *loaded != expected {
+            return Err(LoadError::Mismatch(LoadMismatch::SpkCache {
+                keychain,
+                index,
+                loaded: loaded.clone(),
+                expected,
+            }));
+        }
+    }
+    Ok(())
 }
 
 fn make_indexed_graph(
